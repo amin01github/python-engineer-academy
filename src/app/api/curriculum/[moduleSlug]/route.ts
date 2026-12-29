@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { queryOne } from "@/lib/db";
 import { getLessonForModule } from "@/data/lessons-deep";
 import { WORLDS } from "@/data/curriculum-worlds";
 import { safeJsonParse } from "@/lib/utils";
@@ -35,15 +35,14 @@ export async function GET(
     masteryScore: 0,
   };
 
-  const passedSet = user ? getPassedLessonSet(user.id) : new Set<string>();
+  const passedSet = user ? await getPassedLessonSet(user.id) : new Set<string>();
   const gate = checkModuleGate(moduleSlug, passedSet);
 
   if (user) {
-    const db = getDb();
-    const row = db
-      .prepare("SELECT * FROM lesson_progress WHERE user_id = ? AND lesson_slug = ?")
-      .get(user.id, moduleSlug) as Record<string, unknown> | undefined;
-
+    const row = await queryOne(
+      "SELECT * FROM lesson_progress WHERE user_id = $1 AND lesson_slug = $2",
+      [user.id, moduleSlug]
+    );
     if (row) {
       progress = {
         completedSteps: safeJsonParse<string[]>(row.completed_steps_json as string, []),
@@ -60,15 +59,10 @@ export async function GET(
     }
   }
 
-  // If strictly locked, redact lesson content so it cannot be bypassed by calling the API directly.
   if (!gate.unlocked) {
     return NextResponse.json({
       lesson: null,
-      lessonMeta: {
-        slug: lesson.slug,
-        title: lesson.title,
-        subtitle: lesson.subtitle,
-      },
+      lessonMeta: { slug: lesson.slug, title: lesson.title, subtitle: lesson.subtitle },
       world: { slug: world.slug, title: world.title, shortTitle: world.shortTitle, accent: world.accent },
       prevModule: prevModule ? { slug: prevModule.slug, title: prevModule.title } : null,
       nextModule: null,

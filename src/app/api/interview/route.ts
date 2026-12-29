@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth";
-import { getDb, newId } from "@/lib/db";
+import { exec, newId, query } from "@/lib/db";
 import { INTERVIEW_QUESTIONS, getInterviewQuestionBySlug } from "@/data/interview-questions";
 import { evaluateAnswerDeterministic } from "@/lib/mentor";
 import {
@@ -32,14 +32,12 @@ export async function GET(req: Request) {
     questions = questions.filter((q) => q.category === category);
   }
 
-  let attempts: unknown[] = [];
-  if (user) {
-    attempts = getDb()
-      .prepare(
-        "SELECT id, mode, question_slug, category, score, feedback, created_at FROM interview_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 30"
+  const attempts = user
+    ? await query(
+        "SELECT id, mode, question_slug, category, score, feedback, created_at FROM interview_attempts WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30",
+        [user.id]
       )
-      .all(user.id);
-  }
+    : [];
 
   return NextResponse.json({ questions, attempts });
 }
@@ -57,41 +55,41 @@ export async function POST(req: Request) {
   if (!q) return NextResponse.json({ error: "Interview question not found" }, { status: 404 });
 
   const evaluation = evaluateAnswerDeterministic(answerText, q.rubricKeywords, q.seniorSignals);
-  const db = getDb();
   const now = new Date().toISOString();
 
-  db.prepare(
+  await exec(
     `INSERT INTO interview_attempts
       (id, user_id, session_id, mode, question_slug, category, answer_text, score, breakdown_json, feedback, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    newId("iva"),
-    user.id,
-    sessionId,
-    mode,
-    q.slug,
-    q.category,
-    answerText,
-    evaluation.score,
-    JSON.stringify(evaluation.breakdown),
-    evaluation.feedback,
-    now
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      newId("iva"),
+      user.id,
+      sessionId,
+      mode,
+      q.slug,
+      q.category,
+      answerText,
+      evaluation.score,
+      JSON.stringify(evaluation.breakdown),
+      evaluation.feedback,
+      now,
+    ]
   );
 
-  updateSkillMastery(user.id, q.category, "world-7-data-engineering", "interview_score", evaluation.score);
+  await updateSkillMastery(user.id, q.category, "world-7-data-engineering", "interview_score", evaluation.score);
 
   let xpResult = null;
   if (evaluation.score >= 65) {
-    xpResult = awardXp(
+    await completeMissionByType(user.id, "interview", q.slug);
+    xpResult = await awardXp(
       user.id,
       "interview",
       q.slug,
       q.xpReward,
       `Passed Interview Question: ${q.category} (${evaluation.score}%)`
     );
-    completeMissionByType(user.id, "interview", q.slug);
   } else {
-    enqueueRevisionItem(
+    await enqueueRevisionItem(
       user.id,
       "interview",
       q.slug,

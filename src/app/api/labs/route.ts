@@ -1,18 +1,17 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { query } from "@/lib/db";
 import { DATA_LABS } from "@/data/labs";
 import { safeJsonParse } from "@/lib/utils";
 import { checkLabGate, getPassedLabSet } from "@/lib/progression";
 
 export async function GET() {
   const user = await getSessionUser();
-  const db = getDb();
   const rows = user
-    ? (db.prepare("SELECT * FROM lab_progress WHERE user_id = ?").all(user.id) as Record<string, unknown>[])
+    ? await query("SELECT * FROM lab_progress WHERE user_id = $1", [user.id])
     : [];
   const map = new Map(rows.map((r) => [String(r.lab_slug), r]));
-  const passedLabs = user ? getPassedLabSet(user.id) : new Set<string>();
+  const passedLabs = user ? await getPassedLabSet(user.id) : new Set<string>();
 
   const labs = DATA_LABS.map((lab) => {
     const p = map.get(lab.slug);

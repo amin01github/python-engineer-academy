@@ -8,9 +8,9 @@ export async function POST() {
     const suffix = crypto.randomBytes(4).toString("hex");
     const email = `learner-${suffix}@academy.local`;
     const password = crypto.randomBytes(16).toString("hex");
-    const user = createUserAccount(email, password, `Data Recruit ${suffix.slice(0, 4).toUpperCase()}`);
-    ensureDailyMissions(user.id);
-    const { rawToken, expiresAt } = createSession(user.id);
+    const user = await createUserAccount(email, password, `Data Recruit ${suffix.slice(0, 4).toUpperCase()}`);
+    await ensureDailyMissions(user.id);
+    const { rawToken, expiresAt } = await createSession(user.id);
     await setSessionCookie(rawToken, expiresAt);
     return NextResponse.json({ user });
   } catch (err) {

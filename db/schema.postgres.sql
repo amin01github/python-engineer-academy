@@ -1,12 +1,13 @@
--- Python Engineer Academy — PostgreSQL Production Schema
--- Mirrors the embedded SQLite schema for Docker / managed Postgres deployments.
+-- Python Engineer Academy — PostgreSQL Production Schema (Supabase / Docker Postgres)
+-- Note: RLS is enabled on all tables with no anon/authenticated policies, locking down the
+-- public Supabase Data API while allowing secure server-side access via DATABASE_URL / POSTGRES_URL.
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'learner',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS user_profiles (
@@ -14,7 +15,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   display_name TEXT NOT NULL,
   bio TEXT NOT NULL DEFAULT 'Zero to Production-Ready Data Engineer',
   target_companies TEXT NOT NULL DEFAULT 'Amazon, Google, Microsoft',
-  daily_goal_hours NUMERIC(4,1) NOT NULL DEFAULT 6.0,
+  daily_goal_hours DOUBLE PRECISION NOT NULL DEFAULT 6.0,
   xp INTEGER NOT NULL DEFAULT 0,
   level INTEGER NOT NULL DEFAULT 1,
   skill_points INTEGER NOT NULL DEFAULT 0,
@@ -23,70 +24,32 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   last_active_date TEXT,
   editor_font_size INTEGER NOT NULL DEFAULT 14,
   pyodide_base_url TEXT NOT NULL DEFAULT 'https://cdn.jsdelivr.net/pyodide/v0.27.5/full/',
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash TEXT NOT NULL UNIQUE,
-  expires_at TIMESTAMPTZ NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS courses (
-  id TEXT PRIMARY KEY,
-  slug TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL,
-  description TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS worlds (
-  id TEXT PRIMARY KEY,
-  course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  order_index INTEGER NOT NULL,
-  slug TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL,
-  subtitle TEXT NOT NULL,
-  accent TEXT NOT NULL,
-  icon TEXT NOT NULL,
-  unlock_world_slug TEXT,
-  boss_xp INTEGER NOT NULL DEFAULT 300
-);
-
-CREATE TABLE IF NOT EXISTS modules (
-  id TEXT PRIMARY KEY,
-  world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE CASCADE,
-  order_index INTEGER NOT NULL,
-  slug TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  estimated_minutes INTEGER NOT NULL DEFAULT 35
-);
-
-CREATE TABLE IF NOT EXISTS lessons (
-  id TEXT PRIMARY KEY,
-  module_id TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
-  slug TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL,
-  content_json JSONB NOT NULL
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS lesson_progress (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   lesson_slug TEXT NOT NULL,
   world_slug TEXT NOT NULL,
-  completed_steps_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-  easy_passed BOOLEAN NOT NULL DEFAULT FALSE,
-  medium_passed BOOLEAN NOT NULL DEFAULT FALSE,
-  hard_passed BOOLEAN NOT NULL DEFAULT FALSE,
-  debug_passed BOOLEAN NOT NULL DEFAULT FALSE,
+  completed_steps_json TEXT NOT NULL DEFAULT '[]',
+  easy_passed INTEGER NOT NULL DEFAULT 0,
+  medium_passed INTEGER NOT NULL DEFAULT 0,
+  hard_passed INTEGER NOT NULL DEFAULT 0,
+  debug_passed INTEGER NOT NULL DEFAULT 0,
   explain_text TEXT,
   explain_score INTEGER NOT NULL DEFAULT 0,
   boss_score INTEGER NOT NULL DEFAULT 0,
-  boss_passed BOOLEAN NOT NULL DEFAULT FALSE,
+  boss_passed INTEGER NOT NULL DEFAULT 0,
   mastery_score INTEGER NOT NULL DEFAULT 0,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, lesson_slug)
 );
 
@@ -101,7 +64,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   execution_ms INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   error_text TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS interview_attempts (
@@ -113,21 +76,21 @@ CREATE TABLE IF NOT EXISTS interview_attempts (
   category TEXT NOT NULL,
   answer_text TEXT NOT NULL,
   score INTEGER NOT NULL,
-  breakdown_json JSONB NOT NULL,
+  breakdown_json TEXT NOT NULL,
   feedback TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS project_submissions (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   project_slug TEXT NOT NULL,
-  completed_tasks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  completed_tasks_json TEXT NOT NULL DEFAULT '[]',
   code TEXT NOT NULL DEFAULT '',
-  passed BOOLEAN NOT NULL DEFAULT FALSE,
+  passed INTEGER NOT NULL DEFAULT 0,
   score INTEGER NOT NULL DEFAULT 0,
-  solution_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
+  solution_unlocked INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, project_slug)
 );
 
@@ -136,10 +99,10 @@ CREATE TABLE IF NOT EXISTS lab_progress (
   lab_slug TEXT NOT NULL,
   code TEXT NOT NULL DEFAULT '',
   score INTEGER NOT NULL DEFAULT 0,
-  passed BOOLEAN NOT NULL DEFAULT FALSE,
-  tests_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  passed INTEGER NOT NULL DEFAULT 0,
+  tests_json TEXT NOT NULL DEFAULT '[]',
   attempts INTEGER NOT NULL DEFAULT 0,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, lab_slug)
 );
 
@@ -150,23 +113,14 @@ CREATE TABLE IF NOT EXISTS xp_transactions (
   source_id TEXT NOT NULL,
   amount INTEGER NOT NULL,
   reason TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TEXT NOT NULL,
   UNIQUE (user_id, source_type, source_id)
-);
-
-CREATE TABLE IF NOT EXISTS achievements (
-  slug TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  description TEXT NOT NULL,
-  icon TEXT NOT NULL,
-  rarity TEXT NOT NULL,
-  xp_bonus INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS user_achievements (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  achievement_slug TEXT NOT NULL REFERENCES achievements(slug) ON DELETE CASCADE,
-  unlocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  achievement_slug TEXT NOT NULL,
+  unlocked_at TEXT NOT NULL,
   PRIMARY KEY (user_id, achievement_slug)
 );
 
@@ -180,8 +134,8 @@ CREATE TABLE IF NOT EXISTS daily_missions (
   mission_type TEXT NOT NULL,
   target_ref TEXT NOT NULL,
   xp_reward INTEGER NOT NULL,
-  completed BOOLEAN NOT NULL DEFAULT FALSE,
-  completed_at TIMESTAMPTZ,
+  completed INTEGER NOT NULL DEFAULT 0,
+  completed_at TEXT,
   UNIQUE (user_id, mission_date, slot_index)
 );
 
@@ -194,7 +148,7 @@ CREATE TABLE IF NOT EXISTS revision_items (
   prompt TEXT NOT NULL,
   answer TEXT NOT NULL,
   world_slug TEXT NOT NULL,
-  ease_factor NUMERIC(4,2) NOT NULL DEFAULT 2.50,
+  ease_factor DOUBLE PRECISION NOT NULL DEFAULT 2.5,
   interval_days INTEGER NOT NULL DEFAULT 1,
   repetitions INTEGER NOT NULL DEFAULT 0,
   due_at TEXT NOT NULL,
@@ -211,7 +165,7 @@ CREATE TABLE IF NOT EXISTS skill_mastery (
   interview_score INTEGER NOT NULL DEFAULT 0,
   overall_mastery INTEGER NOT NULL DEFAULT 0,
   attempts INTEGER NOT NULL DEFAULT 0,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, topic_key)
 );
 
@@ -220,9 +174,34 @@ CREATE TABLE IF NOT EXISTS saved_snippets (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   code TEXT NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_xp_user_date ON xp_transactions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_user ON submissions(user_id, target_slug, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_interviews_user ON interview_attempts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_revision_due ON revision_items(user_id, due_at);
+CREATE INDEX IF NOT EXISTS idx_snippets_user ON saved_snippets(user_id, updated_at DESC);
+
+-- Enable Row-Level Security on every table (server connects via privileged postgres role)
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE lesson_progress ENABLE ROW LEVEL SECURITY;
+ALTER TABLE submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE interview_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE project_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE lab_progress ENABLE ROW LEVEL SECURITY;
+ALTER TABLE xp_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_achievements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE daily_missions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE revision_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE skill_mastery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE saved_snippets ENABLE ROW LEVEL SECURITY;
+
+-- Revoke Data API access from anon/authenticated so all reads/writes go through Next.js APIs
+REVOKE ALL ON TABLE users, user_profiles, sessions, lesson_progress, submissions,
+  interview_attempts, project_submissions, lab_progress, xp_transactions,
+  user_achievements, daily_missions, revision_items, skill_mastery, saved_snippets
+  FROM anon, authenticated;

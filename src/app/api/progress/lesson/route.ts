@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth";
-import { getDb, newId } from "@/lib/db";
+import { exec, newId, queryOne } from "@/lib/db";
 import { getLessonForModule } from "@/data/lessons-deep";
 import { evaluateAnswerDeterministic } from "@/lib/mentor";
 import {
@@ -19,16 +19,8 @@ import {
 
 const schema = z.object({
   moduleSlug: z.string().min(1),
-  action: z.enum([
-    "complete_step",
-    "complete_challenge",
-    "complete_debug",
-    "submit_explain",
-    "submit_boss",
-  ]),
-  stepId: z
-    .enum(["story", "understand", "visualize", "code", "experiment", "interview"])
-    .optional(),
+  action: z.enum(["complete_step", "complete_challenge", "complete_debug", "submit_explain", "submit_boss"]),
+  stepId: z.enum(["story", "understand", "visualize", "code", "experiment", "interview"]).optional(),
   tier: z.enum(["easy", "medium", "hard"]).optional(),
   passed: z.boolean().optional(),
   code: z.string().optional(),
@@ -50,8 +42,7 @@ export async function POST(req: Request) {
   const lesson = getLessonForModule(moduleSlug);
   if (!lesson) return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
 
-  // Strict server-side World + Previous Module gate
-  const passedSet = getPassedLessonSet(user.id);
+  const passedSet = await getPassedLessonSet(user.id);
   const modGate = checkModuleGate(moduleSlug, passedSet);
   if (!modGate.unlocked) {
     return NextResponse.json(
@@ -60,11 +51,11 @@ export async function POST(req: Request) {
     );
   }
 
-  const db = getDb();
   const now = new Date().toISOString();
-  const existing = db
-    .prepare("SELECT * FROM lesson_progress WHERE user_id = ? AND lesson_slug = ?")
-    .get(user.id, moduleSlug) as Record<string, unknown> | undefined;
+  const existing = await queryOne(
+    "SELECT * FROM lesson_progress WHERE user_id = $1 AND lesson_slug = $2",
+    [user.id, moduleSlug]
+  );
 
   const completedSteps = new Set<string>(
     safeJsonParse<string[]>(existing?.completed_steps_json as string | undefined, [])
@@ -88,7 +79,6 @@ export async function POST(req: Request) {
     bossPassed,
   };
 
-  // Strict server-side Step-by-Step gate inside the lesson
   const requiredStep =
     action === "complete_step" && stepId
       ? stepId
@@ -107,7 +97,6 @@ export async function POST(req: Request) {
     );
   }
 
-  // Within Step 6 (Challenge), enforce Easy -> Medium -> Hard sequentially too
   if (action === "complete_challenge" && tier) {
     if (tier === "medium" && !easyPassed) {
       return NextResponse.json({ error: "Pass the Easy challenge before attempting Medium." }, { status: 403 });
@@ -122,7 +111,6 @@ export async function POST(req: Request) {
 
   if (action === "complete_step" && stepId) {
     completedSteps.add(stepId);
-    // Passive step completions do NOT award XP (strict anti-farming rule).
     feedback = { ok: true, stepId };
   } else if (action === "complete_challenge" && tier) {
     if (passed) {
@@ -132,13 +120,14 @@ export async function POST(req: Request) {
       if (easyPassed && mediumPassed && hardPassed) {
         completedSteps.add("challenge");
       }
-      db.prepare(
+      await exec(
         `INSERT INTO submissions (id, user_id, target_type, target_slug, code, passed_count, total_count, execution_ms, status, created_at)
-         VALUES (?, ?, 'lesson_exercise', ?, ?, 1, 1, 0, 'passed', ?)`
-      ).run(newId("sub"), user.id, `${moduleSlug}:${tier}`, code || "", now);
+         VALUES ($1, $2, 'lesson_exercise', $3, $4, 1, 1, 0, 'passed', $5)`,
+        [newId("sub"), user.id, `${moduleSlug}:${tier}`, code || "", now]
+      );
       const pts = tier === "hard" ? 60 : tier === "medium" ? 40 : 25;
       xpPending = { type: "lesson_challenge", id: `${moduleSlug}:${tier}`, amount: pts, reason: `Solved ${tier} challenge in ${lesson.title}` };
-      updateSkillMastery(user.id, lesson.title, lesson.worldSlug, "coding_score", tier === "hard" ? 100 : tier === "medium" ? 80 : 65);
+      await updateSkillMastery(user.id, lesson.title, lesson.worldSlug, "coding_score", tier === "hard" ? 100 : tier === "medium" ? 80 : 65);
       feedback = { ok: true, tier };
     } else {
       feedback = { ok: false, tier };
@@ -147,10 +136,11 @@ export async function POST(req: Request) {
     if (passed) {
       debugPassed = true;
       completedSteps.add("debug");
-      db.prepare(
+      await exec(
         `INSERT INTO submissions (id, user_id, target_type, target_slug, code, passed_count, total_count, execution_ms, status, created_at)
-         VALUES (?, ?, 'debug', ?, ?, 1, 1, 0, 'passed', ?)`
-      ).run(newId("sub"), user.id, moduleSlug, code || "", now);
+         VALUES ($1, $2, 'debug', $3, $4, 1, 1, 0, 'passed', $5)`,
+        [newId("sub"), user.id, moduleSlug, code || "", now]
+      );
       xpPending = { type: "lesson_debug", id: moduleSlug, amount: 75, reason: `Debugged broken script in ${lesson.title}`, missionType: "debug" };
       feedback = { ok: true };
     } else {
@@ -185,7 +175,7 @@ export async function POST(req: Request) {
       bossPassed = true;
       completedSteps.add("boss");
       xpPending = { type: "lesson_boss", id: moduleSlug, amount: 100, reason: `Passed Boss Test: ${lesson.title}`, missionType: "lesson" };
-      enqueueRevisionItem(
+      await enqueueRevisionItem(
         user.id,
         "flashcard",
         moduleSlug,
@@ -195,7 +185,7 @@ export async function POST(req: Request) {
         lesson.worldSlug
       );
     }
-    updateSkillMastery(user.id, lesson.title, lesson.worldSlug, "lesson_score", score);
+    await updateSkillMastery(user.id, lesson.title, lesson.worldSlug, "lesson_score", score);
     feedback = { score, correct, total: lesson.bossTest.length, passed: passedBoss, details };
   }
 
@@ -211,46 +201,46 @@ export async function POST(req: Request) {
     )
   );
 
-  // Persist progress FIRST so achievement checks immediately see updated state
-  db.prepare(
+  await exec(
     `INSERT INTO lesson_progress
       (user_id, lesson_slug, world_slug, completed_steps_json, easy_passed, medium_passed, hard_passed, debug_passed, explain_text, explain_score, boss_score, boss_passed, mastery_score, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      ON CONFLICT(user_id, lesson_slug) DO UPDATE SET
-       completed_steps_json = excluded.completed_steps_json,
-       easy_passed = excluded.easy_passed,
-       medium_passed = excluded.medium_passed,
-       hard_passed = excluded.hard_passed,
-       debug_passed = excluded.debug_passed,
-       explain_text = excluded.explain_text,
-       explain_score = excluded.explain_score,
-       boss_score = excluded.boss_score,
-       boss_passed = excluded.boss_passed,
-       mastery_score = excluded.mastery_score,
-       updated_at = excluded.updated_at`
-  ).run(
-    user.id,
-    moduleSlug,
-    lesson.worldSlug,
-    JSON.stringify(Array.from(completedSteps)),
-    easyPassed ? 1 : 0,
-    mediumPassed ? 1 : 0,
-    hardPassed ? 1 : 0,
-    debugPassed ? 1 : 0,
-    savedExplain,
-    explainScore,
-    bossScore,
-    bossPassed ? 1 : 0,
-    masteryScore,
-    now
+       completed_steps_json = EXCLUDED.completed_steps_json,
+       easy_passed = EXCLUDED.easy_passed,
+       medium_passed = EXCLUDED.medium_passed,
+       hard_passed = EXCLUDED.hard_passed,
+       debug_passed = EXCLUDED.debug_passed,
+       explain_text = EXCLUDED.explain_text,
+       explain_score = EXCLUDED.explain_score,
+       boss_score = EXCLUDED.boss_score,
+       boss_passed = EXCLUDED.boss_passed,
+       mastery_score = EXCLUDED.mastery_score,
+       updated_at = EXCLUDED.updated_at`,
+    [
+      user.id,
+      moduleSlug,
+      lesson.worldSlug,
+      JSON.stringify(Array.from(completedSteps)),
+      easyPassed ? 1 : 0,
+      mediumPassed ? 1 : 0,
+      hardPassed ? 1 : 0,
+      debugPassed ? 1 : 0,
+      savedExplain,
+      explainScore,
+      bossScore,
+      bossPassed ? 1 : 0,
+      masteryScore,
+      now,
+    ]
   );
 
   let xpResult = null;
   if (xpPending) {
     if (xpPending.missionType) {
-      completeMissionByType(user.id, xpPending.missionType);
+      await completeMissionByType(user.id, xpPending.missionType);
     }
-    xpResult = awardXp(user.id, xpPending.type, xpPending.id, xpPending.amount, xpPending.reason);
+    xpResult = await awardXp(user.id, xpPending.type, xpPending.id, xpPending.amount, xpPending.reason);
   }
 
   return NextResponse.json({

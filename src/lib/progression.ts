@@ -1,4 +1,4 @@
-import { getDb } from "./db";
+import { query } from "./db";
 import { WORLDS, findModuleBySlug } from "@/data/curriculum-worlds";
 import { DATA_LABS } from "@/data/labs";
 import { PROJECTS } from "@/data/projects";
@@ -10,31 +10,30 @@ export interface GateStatus {
   requiredTitle?: string;
 }
 
-export function getPassedLessonSet(userId: string): Set<string> {
-  const rows = getDb()
-    .prepare("SELECT lesson_slug FROM lesson_progress WHERE user_id = ? AND boss_passed = 1")
-    .all(userId) as { lesson_slug: string }[];
+export async function getPassedLessonSet(userId: string): Promise<Set<string>> {
+  const rows = await query<{ lesson_slug: string }>(
+    "SELECT lesson_slug FROM lesson_progress WHERE user_id = $1 AND boss_passed = 1",
+    [userId]
+  );
   return new Set(rows.map((r) => r.lesson_slug));
 }
 
-export function getPassedLabSet(userId: string): Set<string> {
-  const rows = getDb()
-    .prepare("SELECT lab_slug FROM lab_progress WHERE user_id = ? AND passed = 1")
-    .all(userId) as { lab_slug: string }[];
+export async function getPassedLabSet(userId: string): Promise<Set<string>> {
+  const rows = await query<{ lab_slug: string }>(
+    "SELECT lab_slug FROM lab_progress WHERE user_id = $1 AND passed = 1",
+    [userId]
+  );
   return new Set(rows.map((r) => r.lab_slug));
 }
 
-export function getPassedProjectSet(userId: string): Set<string> {
-  const rows = getDb()
-    .prepare("SELECT project_slug FROM project_submissions WHERE user_id = ? AND passed = 1")
-    .all(userId) as { project_slug: string }[];
+export async function getPassedProjectSet(userId: string): Promise<Set<string>> {
+  const rows = await query<{ project_slug: string }>(
+    "SELECT project_slug FROM project_submissions WHERE user_id = $1 AND passed = 1",
+    [userId]
+  );
   return new Set(rows.map((r) => r.project_slug));
 }
 
-/**
- * Strict world-by-world gating:
- * World 1 is open. World N requires 100% of modules in World N-1 to pass their Boss Test.
- */
 export function checkWorldGate(worldSlug: string, passedLessons: Set<string>): GateStatus {
   const worldIdx = WORLDS.findIndex((w) => w.slug === worldSlug);
   if (worldIdx <= 0) return { unlocked: true, reason: "" };
@@ -54,12 +53,6 @@ export function checkWorldGate(worldSlug: string, passedLessons: Set<string>): G
   return { unlocked: true, reason: "" };
 }
 
-/**
- * Strict stage-by-stage module gating:
- * Module M in World W requires:
- *  1. World W is unlocked (100% of World W-1 completed), AND
- *  2. Previous module (M-1) in World W has boss_passed = 1.
- */
 export function checkModuleGate(moduleSlug: string, passedLessons: Set<string>): GateStatus {
   const found = findModuleBySlug(moduleSlug);
   if (!found) return { unlocked: false, reason: "Module not found." };
@@ -83,10 +76,6 @@ export function checkModuleGate(moduleSlug: string, passedLessons: Set<string>):
   return { unlocked: true, reason: "" };
 }
 
-/**
- * Strict sequential Lab gating:
- * Lab 1 is open. Lab N requires Lab N-1 passed = 1.
- */
 export function checkLabGate(labSlug: string, passedLabs: Set<string>): GateStatus {
   const idx = DATA_LABS.findIndex((l) => l.slug === labSlug);
   if (idx < 0) return { unlocked: false, reason: "Lab not found." };
@@ -103,10 +92,6 @@ export function checkLabGate(labSlug: string, passedLabs: Set<string>): GateStat
   return { unlocked: true, reason: "" };
 }
 
-/**
- * Strict sequential Project gating:
- * Project 1 is open. Project N requires Project N-1 passed = 1.
- */
 export function checkProjectGate(projectSlug: string, passedProjects: Set<string>): GateStatus {
   const idx = PROJECTS.findIndex((p) => p.slug === projectSlug);
   if (idx < 0) return { unlocked: false, reason: "Project not found." };
@@ -123,9 +108,6 @@ export function checkProjectGate(projectSlug: string, passedProjects: Set<string
   return { unlocked: true, reason: "" };
 }
 
-/**
- * Exact 10-step sequential lesson progression inside a module.
- */
 export const LESSON_STEP_ORDER = [
   "story",
   "understand",
@@ -152,7 +134,7 @@ export function isLessonStepUnlocked(
   }
 ): boolean {
   const idx = LESSON_STEP_ORDER.indexOf(stepId as (typeof LESSON_STEP_ORDER)[number]);
-  if (idx <= 0) return true; // Step 1 ("story") is always open in an unlocked module
+  if (idx <= 0) return true;
   const done = new Set(progress.completedSteps);
 
   for (let i = 0; i < idx; i++) {

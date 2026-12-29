@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { getDb, newId } from "./db";
+import { exec, newId, queryOne } from "./db";
 import { levelFromXp } from "./utils";
 
 const COOKIE_NAME = "pea_session";
@@ -51,14 +51,16 @@ export interface AuthUser {
   pyodideBaseUrl: string;
 }
 
-export function createSession(userId: string): { rawToken: string; expiresAt: Date } {
-  const db = getDb();
+export async function createSession(
+  userId: string
+): Promise<{ rawToken: string; expiresAt: Date }> {
   const rawToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = hashToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-  db.prepare(
-    "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(newId("ses"), userId, tokenHash, expiresAt.toISOString(), new Date().toISOString());
+  await exec(
+    "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)",
+    [newId("ses"), userId, tokenHash, expiresAt.toISOString(), new Date().toISOString()]
+  );
   return { rawToken, expiresAt };
 }
 
@@ -77,24 +79,21 @@ export async function clearSessionCookie() {
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
   if (token) {
-    const db = getDb();
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+    await exec("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]);
   }
   store.delete(COOKIE_NAME);
 }
 
-export function getUserById(userId: string): AuthUser | null {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT u.id, u.email, u.role, p.display_name, p.bio, p.target_companies,
-              p.daily_goal_hours, p.xp, p.skill_points, p.current_streak, p.longest_streak,
-              p.last_active_date, p.editor_font_size, p.pyodide_base_url
-       FROM users u
-       JOIN user_profiles p ON p.user_id = u.id
-       WHERE u.id = ?`
-    )
-    .get(userId) as Record<string, unknown> | undefined;
+export async function getUserById(userId: string): Promise<AuthUser | null> {
+  const row = await queryOne(
+    `SELECT u.id, u.email, u.role, p.display_name, p.bio, p.target_companies,
+            p.daily_goal_hours, p.xp, p.skill_points, p.current_streak, p.longest_streak,
+            p.last_active_date, p.editor_font_size, p.pyodide_base_url
+     FROM users u
+     JOIN user_profiles p ON p.user_id = u.id
+     WHERE u.id = $1`,
+    [userId]
+  );
 
   if (!row) return null;
   const xp = Number(row.xp ?? 0);
@@ -128,33 +127,36 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
   if (!token) return null;
-  const db = getDb();
-  const row = db
-    .prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?")
-    .get(hashToken(token)) as { user_id: string; expires_at: string } | undefined;
+  const row = await queryOne<{ user_id: string; expires_at: string }>(
+    "SELECT user_id, expires_at FROM sessions WHERE token_hash = $1",
+    [hashToken(token)]
+  );
 
   if (!row) return null;
   if (new Date(row.expires_at).getTime() < Date.now()) {
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+    await exec("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]);
     return null;
   }
   return getUserById(row.user_id);
 }
 
-export function createUserAccount(email: string, password: string, displayName: string): AuthUser {
-  const db = getDb();
+export async function createUserAccount(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<AuthUser> {
   const id = newId("usr");
   const now = new Date().toISOString();
   const cleanEmail = email.trim().toLowerCase();
-  db.prepare(
-    "INSERT INTO users (id, email, password_hash, role, created_at) VALUES (?, ?, ?, 'learner', ?)"
-  ).run(id, cleanEmail, hashPassword(password), now);
-  db.prepare(
-    `INSERT INTO user_profiles
-      (user_id, display_name, updated_at)
-     VALUES (?, ?, ?)`
-  ).run(id, displayName.trim(), now);
-  const user = getUserById(id);
+  await exec(
+    "INSERT INTO users (id, email, password_hash, role, created_at) VALUES ($1, $2, $3, 'learner', $4)",
+    [id, cleanEmail, hashPassword(password), now]
+  );
+  await exec(
+    "INSERT INTO user_profiles (user_id, display_name, updated_at) VALUES ($1, $2, $3)",
+    [id, displayName.trim(), now]
+  );
+  const user = await getUserById(id);
   if (!user) throw new Error("Failed to create user profile");
   return user;
 }

@@ -1,47 +1,44 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth";
-import { getDb, newId } from "@/lib/db";
+import { exec, newId, query, queryOne } from "@/lib/db";
 import { awardXp, completeMissionByType } from "@/lib/gamification";
 import { INTERVIEW_QUESTIONS } from "@/data/interview-questions";
 
-function seedStarterCards(userId: string) {
-  const db = getDb();
-  const count = Number(
-    (db.prepare("SELECT COUNT(*) as c FROM revision_items WHERE user_id = ?").get(userId) as { c: number }).c
+async function seedStarterCards(userId: string) {
+  const row = await queryOne<{ c: string }>(
+    "SELECT COUNT(*) as c FROM revision_items WHERE user_id = $1",
+    [userId]
   );
-  if (count > 0) return;
+  if (Number(row?.c ?? 0) > 0) return;
   const now = new Date().toISOString();
-  const insert = db.prepare(
-    `INSERT OR IGNORE INTO revision_items
-      (id, user_id, item_type, item_ref, title, prompt, answer, world_slug, ease_factor, interval_days, repetitions, due_at)
-     VALUES (?, ?, 'flashcard', ?, ?, ?, ?, ?, 2.5, 1, 0, ?)`
-  );
-  INTERVIEW_QUESTIONS.slice(0, 6).forEach((q) => {
-    insert.run(newId("rev"), userId, q.slug, q.category, q.question, q.expectedAnswer, "world-7-data-engineering", now);
-  });
+  for (const q of INTERVIEW_QUESTIONS.slice(0, 6)) {
+    await exec(
+      `INSERT INTO revision_items
+        (id, user_id, item_type, item_ref, title, prompt, answer, world_slug, ease_factor, interval_days, repetitions, due_at)
+       VALUES ($1, $2, 'flashcard', $3, $4, $5, $6, 'world-7-data-engineering', 2.5, 1, 0, $7)
+       ON CONFLICT (user_id, item_type, item_ref) DO NOTHING`,
+      [newId("rev"), userId, q.slug, q.category, q.question, q.expectedAnswer, now]
+    );
+  }
 }
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  seedStarterCards(user.id);
-  const db = getDb();
-  const items = db
-    .prepare("SELECT * FROM revision_items WHERE user_id = ? ORDER BY due_at ASC")
-    .all(user.id);
-  const weakTopics = db
-    .prepare("SELECT * FROM skill_mastery WHERE user_id = ? ORDER BY overall_mastery ASC LIMIT 6")
-    .all(user.id);
-  const missedInterviews = db
-    .prepare(
-      "SELECT id, question_slug, category, score, feedback, created_at FROM interview_attempts WHERE user_id = ? AND score < 70 ORDER BY created_at DESC LIMIT 10"
-    )
-    .all(user.id);
+  await seedStarterCards(user.id);
+  const [items, weakTopics, missedInterviews] = await Promise.all([
+    query<{ due_at: string }>("SELECT * FROM revision_items WHERE user_id = $1 ORDER BY due_at ASC", [user.id]),
+    query("SELECT * FROM skill_mastery WHERE user_id = $1 ORDER BY overall_mastery ASC LIMIT 6", [user.id]),
+    query(
+      "SELECT id, question_slug, category, score, feedback, created_at FROM interview_attempts WHERE user_id = $1 AND score < 70 ORDER BY created_at DESC LIMIT 10",
+      [user.id]
+    ),
+  ]);
 
   return NextResponse.json({
     items,
-    dueCount: (items as { due_at: string }[]).filter((i) => i.due_at <= new Date().toISOString()).length,
+    dueCount: items.filter((i) => i.due_at <= new Date().toISOString()).length,
     weakTopics,
     missedInterviews,
   });
@@ -49,7 +46,7 @@ export async function GET() {
 
 const reviewSchema = z.object({
   itemId: z.string().min(1),
-  quality: z.number().int().min(1).max(5), // SM-2 quality: 1=Again, 3=Hard, 4=Good, 5=Easy
+  quality: z.number().int().min(1).max(5),
 });
 
 export async function POST(req: Request) {
@@ -58,15 +55,18 @@ export async function POST(req: Request) {
   const parsed = reviewSchema.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "Invalid review" }, { status: 400 });
 
-  const db = getDb();
-  const item = db
-    .prepare("SELECT * FROM revision_items WHERE id = ? AND user_id = ?")
-    .get(parsed.data.itemId, user.id) as
-    | { id: string; ease_factor: number; interval_days: number; repetitions: number; title: string }
-    | undefined;
+  const item = await queryOne<{
+    id: string;
+    ease_factor: number;
+    interval_days: number;
+    repetitions: number;
+    title: string;
+  }>(
+    "SELECT id, ease_factor, interval_days, repetitions, title FROM revision_items WHERE id = $1 AND user_id = $2",
+    [parsed.data.itemId, user.id]
+  );
   if (!item) return NextResponse.json({ error: "Item not found" }, { status: 404 });
 
-  // Classic SM-2 spaced repetition algorithm
   const q = parsed.data.quality;
   let ef = Number(item.ease_factor || 2.5);
   let reps = Number(item.repetitions || 0);
@@ -84,12 +84,19 @@ export async function POST(req: Request) {
   ef = Math.max(1.3, Number((ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))).toFixed(2)));
   const dueAt = new Date(Date.now() + interval * 86400000).toISOString();
 
-  db.prepare(
-    "UPDATE revision_items SET ease_factor = ?, interval_days = ?, repetitions = ?, due_at = ?, last_score = ? WHERE id = ?"
-  ).run(ef, interval, reps, dueAt, q * 20, item.id);
+  await exec(
+    "UPDATE revision_items SET ease_factor = $1, interval_days = $2, repetitions = $3, due_at = $4, last_score = $5 WHERE id = $6",
+    [ef, interval, reps, dueAt, q * 20, item.id]
+  );
 
-  const xp = awardXp(user.id, "revision", `${item.id}:${new Date().toISOString().slice(0, 10)}`, 20, `Reviewed card: ${item.title}`);
-  completeMissionByType(user.id, "revision");
+  await completeMissionByType(user.id, "revision");
+  const xp = await awardXp(
+    user.id,
+    "revision",
+    `${item.id}:${new Date().toISOString().slice(0, 10)}`,
+    20,
+    `Reviewed card: ${item.title}`
+  );
 
   return NextResponse.json({ ok: true, intervalDays: interval, easeFactor: ef, dueAt, xp });
 }
