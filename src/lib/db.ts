@@ -28,12 +28,33 @@ function shouldUseSsl(connectionString: string): boolean {
   return true;
 }
 
+function buildPoolConfig(): { connectionString: string; ssl?: { rejectUnauthorized: false } } {
+  const raw = getConnectionString();
+  const useSsl = shouldUseSsl(raw);
+  try {
+    const parsed = new URL(raw);
+    if (useSsl) {
+      // Remove sslmode query param so pg honors explicit ssl: { rejectUnauthorized: false }
+      // (Supabase pooler cert chains trigger self-signed errors with pg's strict sslmode=require).
+      parsed.searchParams.delete("sslmode");
+      parsed.searchParams.delete("uselibpqcompat");
+      return { connectionString: parsed.toString(), ssl: { rejectUnauthorized: false } };
+    }
+    return { connectionString: parsed.toString() };
+  } catch {
+    return {
+      connectionString: raw,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    };
+  }
+}
+
 export function getPool(): Pool {
   if (globalForDb.__peaPool) return globalForDb.__peaPool;
-  const connectionString = getConnectionString();
+  const cfg = buildPoolConfig();
   const pool = new Pool({
-    connectionString,
-    ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
+    connectionString: cfg.connectionString,
+    ssl: cfg.ssl,
     max: 5,
     idleTimeoutMillis: 20000,
     connectionTimeoutMillis: 10000,
