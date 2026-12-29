@@ -1,13 +1,23 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { exec, newId, queryOne } from "./db";
-import { levelFromXp } from "./utils";
+import { levelFromXp, todayIsoDate } from "./utils";
 
 const COOKIE_NAME = "pea_session";
 const SESSION_DAYS = 14;
 
 function getSecret(): string {
   return process.env.SESSION_SECRET || "pea-local-dev-secret-change-in-production-v1";
+}
+
+function isConfiguredAdminEmail(email: string): boolean {
+  const raw = process.env.ADMIN_EMAILS || "";
+  if (!raw.trim()) return false;
+  const list = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(email.trim().toLowerCase());
 }
 
 export function hashPassword(password: string): string {
@@ -49,6 +59,7 @@ export interface AuthUser {
   lastActiveDate: string | null;
   editorFontSize: number;
   pyodideBaseUrl: string;
+  todayStudySeconds: number;
 }
 
 export async function createSession(
@@ -85,23 +96,36 @@ export async function clearSessionCookie() {
 }
 
 export async function getUserById(userId: string): Promise<AuthUser | null> {
-  const row = await queryOne(
-    `SELECT u.id, u.email, u.role, p.display_name, p.bio, p.target_companies,
-            p.daily_goal_hours, p.xp, p.skill_points, p.current_streak, p.longest_streak,
-            p.last_active_date, p.editor_font_size, p.pyodide_base_url
-     FROM users u
-     JOIN user_profiles p ON p.user_id = u.id
-     WHERE u.id = $1`,
-    [userId]
-  );
+  const today = todayIsoDate();
+  const [row, timeRow] = await Promise.all([
+    queryOne(
+      `SELECT u.id, u.email, u.role, p.display_name, p.bio, p.target_companies,
+              p.daily_goal_hours, p.xp, p.skill_points, p.current_streak, p.longest_streak,
+              p.last_active_date, p.editor_font_size, p.pyodide_base_url
+       FROM users u
+       JOIN user_profiles p ON p.user_id = u.id
+       WHERE u.id = $1`,
+      [userId]
+    ),
+    queryOne<{ seconds_spent: number }>(
+      "SELECT seconds_spent FROM daily_study_time WHERE user_id = $1 AND study_date = $2",
+      [userId, today]
+    ),
+  ]);
 
   if (!row) return null;
+  const email = String(row.email);
+  let role = String(row.role);
+  if (role !== "admin" && isConfiguredAdminEmail(email)) {
+    role = "admin";
+    await exec("UPDATE users SET role = 'admin' WHERE id = $1", [userId]);
+  }
   const xp = Number(row.xp ?? 0);
   const lvl = levelFromXp(xp);
   return {
     id: String(row.id),
-    email: String(row.email),
-    role: String(row.role),
+    email,
+    role,
     displayName: String(row.display_name),
     bio: String(row.bio ?? ""),
     targetCompanies: String(row.target_companies ?? "Amazon, Google, Microsoft"),
@@ -120,6 +144,7 @@ export async function getUserById(userId: string): Promise<AuthUser | null> {
     pyodideBaseUrl: String(
       row.pyodide_base_url ?? "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/"
     ),
+    todayStudySeconds: Number(timeRow?.seconds_spent ?? 0),
   };
 }
 
@@ -148,9 +173,10 @@ export async function createUserAccount(
   const id = newId("usr");
   const now = new Date().toISOString();
   const cleanEmail = email.trim().toLowerCase();
+  const role = isConfiguredAdminEmail(cleanEmail) ? "admin" : "learner";
   await exec(
-    "INSERT INTO users (id, email, password_hash, role, created_at) VALUES ($1, $2, $3, 'learner', $4)",
-    [id, cleanEmail, hashPassword(password), now]
+    "INSERT INTO users (id, email, password_hash, role, created_at) VALUES ($1, $2, $3, $4, $5)",
+    [id, cleanEmail, hashPassword(password), role, now]
   );
   await exec(
     "INSERT INTO user_profiles (user_id, display_name, updated_at) VALUES ($1, $2, $3)",

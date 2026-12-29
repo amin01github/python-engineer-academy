@@ -177,12 +177,21 @@ CREATE TABLE IF NOT EXISTS saved_snippets (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS daily_study_time (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  study_date TEXT NOT NULL,
+  seconds_spent INTEGER NOT NULL DEFAULT 0,
+  last_heartbeat_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, study_date)
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_xp_user_date ON xp_transactions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_user ON submissions(user_id, target_slug, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_interviews_user ON interview_attempts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_revision_due ON revision_items(user_id, due_at);
 CREATE INDEX IF NOT EXISTS idx_snippets_user ON saved_snippets(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_study_time_date ON daily_study_time(study_date DESC, user_id);
 
 -- Enable Row-Level Security on every table (server connects via privileged postgres role)
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
@@ -199,9 +208,11 @@ ALTER TABLE daily_missions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE revision_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE skill_mastery ENABLE ROW LEVEL SECURITY;
 ALTER TABLE saved_snippets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE daily_study_time ENABLE ROW LEVEL SECURITY;
 
 -- Revoke Data API access from anon/authenticated so all reads/writes go through Next.js APIs
 REVOKE ALL ON TABLE users, user_profiles, sessions, lesson_progress, submissions,
   interview_attempts, project_submissions, lab_progress, xp_transactions,
-  user_achievements, daily_missions, revision_items, skill_mastery, saved_snippets
+  user_achievements, daily_missions, revision_items, skill_mastery, saved_snippets,
+  daily_study_time
   FROM anon, authenticated;

@@ -55,6 +55,15 @@ export function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
+export function formatStudyTime(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  if (s < 60) return `${s}s`;
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (hrs === 0) return `${mins}m`;
+  return mins === 0 ? `${hrs}h` : `${hrs}h ${mins}m`;
+}
+
 export function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }

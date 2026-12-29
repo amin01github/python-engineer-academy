@@ -7,6 +7,7 @@ import {
   Award,
   Brain,
   CheckCircle2,
+  Clock,
   Database,
   Flame,
   FolderGit2,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
+import { formatStudyTime } from "@/lib/utils";
 
 interface DashboardData {
   counts: {
@@ -31,6 +33,8 @@ interface DashboardData {
     projectsPassed: number;
     totalProjects: number;
     revisionDue: number;
+    todayStudySeconds: number;
+    totalStudySeconds: number;
   };
   resumeModule: { worldSlug: string; worldTitle: string; moduleSlug: string; title: string };
   missions: {
@@ -182,8 +186,9 @@ export default function DashboardPage() {
         </div>
 
         {/* Core KPI Strip */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {[
+            { label: "Time Today", value: formatStudyTime(data.counts.todayStudySeconds), icon: Clock, href: "/analytics", color: "text-emerald-400" },
             { label: "Lessons Mastered", value: `${data.counts.lessonsMastered}/${data.counts.totalModules}`, icon: Award, href: "/learning-path", color: "text-cyan-400" },
             { label: "Coding Arena Solved", value: `${data.counts.challengesSolved}/${data.counts.totalChallenges}`, icon: Swords, href: "/coding-arena", color: "text-purple-400" },
             { label: "Data Labs Passed", value: `${data.counts.labsPassed}/${data.counts.totalLabs}`, icon: Database, href: "/labs", color: "text-emerald-400" },

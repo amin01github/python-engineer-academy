@@ -14,6 +14,7 @@ import {
 } from "recharts";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
+import { formatStudyTime } from "@/lib/utils";
 
 interface AnalyticsData {
   kpis: {
@@ -30,8 +31,12 @@ interface AnalyticsData {
     totalLabs: number;
     projectsPassed: number;
     totalProjects: number;
+    todayStudySeconds: number;
+    totalStudySeconds: number;
+    dailyGoalHours: number;
   };
   weeklyXp: { label: string; xp: number }[];
+  weeklyStudyTime: { label: string; minutes: number; seconds: number }[];
   worldMastery: { world: string; mastery: number; completed: number; total: number }[];
   strongestTopics: { topic_key: string; overall_mastery: number }[];
   weakestTopics: { topic_key: string; overall_mastery: number }[];
@@ -75,8 +80,9 @@ export default function AnalyticsPage() {
           </div>
         ) : (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {[
+                { label: "Time Today", value: formatStudyTime(data.kpis.todayStudySeconds), sub: `Goal: ${data.kpis.dailyGoalHours}h · Total ${formatStudyTime(data.kpis.totalStudySeconds)}` },
                 { label: "Curriculum Completion", value: `${data.kpis.overallProgressPct}%`, sub: `${data.kpis.lessonsCompleted}/${data.kpis.totalModules} Boss Tests` },
                 { label: "Coding Accuracy", value: `${data.kpis.codingAccuracy}%`, sub: `${data.kpis.totalSubmissions} submissions · ${data.kpis.avgExecutionMs}ms avg` },
                 { label: "Interview Accuracy", value: `${data.kpis.interviewAccuracy}%`, sub: `${data.kpis.interviewAttempts} evaluated answers` },
@@ -90,7 +96,24 @@ export default function AnalyticsPage() {
               ))}
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="glass-panel rounded-2xl p-5">
+                <h2 className="text-sm font-bold text-white mb-4">Daily Study Time (Minutes)</h2>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={data.weeklyStudyTime}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} />
+                      <YAxis stroke="#94a3b8" fontSize={11} />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 10, fontSize: 12 }}
+                      />
+                      <Bar dataKey="minutes" fill="#10b981" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
               <div className="glass-panel rounded-2xl p-5">
                 <h2 className="text-sm font-bold text-white mb-4">Weekly XP Velocity</h2>
                 <div className="h-64 w-full">

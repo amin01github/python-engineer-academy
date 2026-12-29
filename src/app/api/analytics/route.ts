@@ -4,10 +4,13 @@ import { query, queryOne } from "@/lib/db";
 import { TOTAL_MODULES, WORLDS } from "@/data/curriculum-worlds";
 import { DATA_LABS } from "@/data/labs";
 import { PROJECTS } from "@/data/projects";
+import { todayIsoDate } from "@/lib/utils";
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const today = todayIsoDate();
 
   const [
     lessonsDoneR,
@@ -17,6 +20,8 @@ export async function GET() {
     labsPassedR,
     projectsPassedR,
     masteryRows,
+    totalStudyR,
+    todayStudyR,
   ] = await Promise.all([
     queryOne<{ c: string }>("SELECT COUNT(*) as c FROM lesson_progress WHERE user_id = $1 AND boss_passed = 1", [user.id]),
     queryOne<{ v: string }>("SELECT COALESCE(ROUND(AVG(mastery_score)), 0) as v FROM lesson_progress WHERE user_id = $1", [user.id]),
@@ -37,6 +42,14 @@ export async function GET() {
       "SELECT topic_key, world_slug, lesson_score, coding_score, interview_score, overall_mastery FROM skill_mastery WHERE user_id = $1 ORDER BY overall_mastery DESC",
       [user.id]
     ),
+    queryOne<{ s: string }>(
+      "SELECT COALESCE(SUM(seconds_spent), 0) as s FROM daily_study_time WHERE user_id = $1",
+      [user.id]
+    ),
+    queryOne<{ s: string }>(
+      "SELECT COALESCE(seconds_spent, 0) as s FROM daily_study_time WHERE user_id = $1 AND study_date = $2",
+      [user.id, today]
+    ),
   ]);
 
   const lessonsCompleted = Number(lessonsDoneR?.c ?? 0);
@@ -48,19 +61,32 @@ export async function GET() {
   const intAvg = Number(intStats?.avg_score ?? 0);
   const labsPassed = Number(labsPassedR?.c ?? 0);
   const projectsPassed = Number(projectsPassedR?.c ?? 0);
+  const todayStudySeconds = Number(todayStudyR?.s ?? 0);
+  const totalStudySeconds = Number(totalStudyR?.s ?? 0);
 
   const days: { date: string; label: string; xp: number }[] = [];
+  const weeklyStudyTime: { date: string; label: string; seconds: number; minutes: number }[] = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date(Date.now() - i * 86400000);
     const iso = d.toISOString().slice(0, 10);
-    const row = await queryOne<{ xp: string }>(
-      "SELECT COALESCE(SUM(amount), 0) as xp FROM xp_transactions WHERE user_id = $1 AND SUBSTRING(created_at, 1, 10) = $2",
-      [user.id, iso]
-    );
-    days.push({
+    const label = d.toLocaleDateString("en-US", { weekday: "short" });
+    const [xpRow, timeRow] = await Promise.all([
+      queryOne<{ xp: string }>(
+        "SELECT COALESCE(SUM(amount), 0) as xp FROM xp_transactions WHERE user_id = $1 AND SUBSTRING(created_at, 1, 10) = $2",
+        [user.id, iso]
+      ),
+      queryOne<{ s: string }>(
+        "SELECT COALESCE(seconds_spent, 0) as s FROM daily_study_time WHERE user_id = $1 AND study_date = $2",
+        [user.id, iso]
+      ),
+    ]);
+    const sec = Number(timeRow?.s ?? 0);
+    days.push({ date: iso, label, xp: Number(xpRow?.xp ?? 0) });
+    weeklyStudyTime.push({
       date: iso,
-      label: d.toLocaleDateString("en-US", { weekday: "short" }),
-      xp: Number(row?.xp ?? 0),
+      label,
+      seconds: sec,
+      minutes: Math.round((sec / 60) * 10) / 10,
     });
   }
 
@@ -115,8 +141,12 @@ export async function GET() {
       totalLabs: DATA_LABS.length,
       projectsPassed,
       totalProjects: PROJECTS.length,
+      todayStudySeconds,
+      totalStudySeconds,
+      dailyGoalHours: user.dailyGoalHours,
     },
     weeklyXp: days,
+    weeklyStudyTime,
     worldMastery,
     strongestTopics: masteryRows.slice(0, 4),
     weakestTopics: [...masteryRows].reverse().slice(0, 4),

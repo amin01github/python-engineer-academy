@@ -23,6 +23,7 @@ export interface ClientUser {
   longestStreak: number;
   editorFontSize: number;
   pyodideBaseUrl: string;
+  todayStudySeconds?: number;
 }
 
 export interface XpEventPayload {

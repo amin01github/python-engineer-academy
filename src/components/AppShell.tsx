@@ -15,6 +15,7 @@ import {
   Menu,
   Mic,
   Settings,
+  Shield,
   Swords,
   Target,
   Terminal,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "./AuthProvider";
 import { MentorDrawer } from "./MentorDrawer";
+import { StudyTimeTracker } from "./StudyTimeTracker";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -78,6 +80,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               style={{ width: `${user.progressPct}%` }}
             />
           </div>
+          <StudyTimeTracker />
         </div>
       )}
 
@@ -102,6 +105,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           );
         })}
+        {user?.role === "admin" && (
+          <Link
+            href="/admin"
+            onClick={() => setMobileOpen(false)}
+            className={cn(
+              "mt-2 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-all border",
+              pathname === "/admin"
+                ? "bg-purple-500/20 text-purple-200 border-purple-400/50"
+                : "text-purple-300 border-purple-500/25 bg-purple-950/20 hover:bg-purple-900/30"
+            )}
+          >
+            <Shield className="h-4 w-4 shrink-0 text-purple-300" />
+            <span className="truncate">Admin Console</span>
+          </Link>
+        )}
       </nav>
 
       <div className="p-3 border-t border-slate-800/80">

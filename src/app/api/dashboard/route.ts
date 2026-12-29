@@ -6,6 +6,7 @@ import { TOTAL_MODULES, WORLDS } from "@/data/curriculum-worlds";
 import { CODING_CHALLENGES } from "@/data/coding-challenges";
 import { DATA_LABS } from "@/data/labs";
 import { PROJECTS } from "@/data/projects";
+import { todayIsoDate } from "@/lib/utils";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -22,6 +23,8 @@ export async function GET() {
     unlockedAchRows,
     weakestTopics,
     passedLessons,
+    todayStudyR,
+    totalStudyR,
   ] = await Promise.all([
     ensureDailyMissions(user.id),
     queryOne<{ c: string }>("SELECT COUNT(*) as c FROM lesson_progress WHERE user_id = $1 AND boss_passed = 1", [user.id]),
@@ -42,6 +45,8 @@ export async function GET() {
     ),
     query("SELECT topic_key, world_slug, overall_mastery FROM skill_mastery WHERE user_id = $1 ORDER BY overall_mastery ASC LIMIT 4", [user.id]),
     query<{ lesson_slug: string }>("SELECT lesson_slug FROM lesson_progress WHERE user_id = $1 AND boss_passed = 1", [user.id]),
+    queryOne<{ s: string }>("SELECT COALESCE(seconds_spent, 0) as s FROM daily_study_time WHERE user_id = $1 AND study_date = $2", [user.id, todayIsoDate()]),
+    queryOne<{ s: string }>("SELECT COALESCE(SUM(seconds_spent), 0) as s FROM daily_study_time WHERE user_id = $1", [user.id]),
   ]);
 
   const unlockedMap = new Map(unlockedAchRows.map((r) => [r.achievement_slug, r.unlocked_at]));
@@ -78,6 +83,8 @@ export async function GET() {
       projectsPassed: Number(projectsPassedR?.c ?? 0),
       totalProjects: PROJECTS.length,
       revisionDue: Number(revisionDueR?.c ?? 0),
+      todayStudySeconds: Number(todayStudyR?.s ?? 0),
+      totalStudySeconds: Number(totalStudyR?.s ?? 0),
     },
     resumeModule,
     missions,
